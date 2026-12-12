@@ -70,6 +70,17 @@ async function selectWord(page: Page, word = "book", selector = ".chapter-lead")
 const popup = (page: Page) => page.getByRole("region", { name: "选词翻译", exact: true });
 const calls = (page: Page) => page.evaluate(() => (window as any).__translationCalls);
 
+async function selectWordAfterReflow(page: Page) {
+  // Fullscreen state changes before the EPUB iframe finishes resizing. A range
+  // made during that transition can be detached or cleared by the next layout.
+  // Retry only this selection gesture against the current frame, and require
+  // the actual popup. A persistent translation failure still fails the test.
+  await expect(async () => {
+    await selectWord(page);
+    await expect(popup(page)).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 5000, intervals: [100, 200, 400] });
+}
+
 test("translation defaults off; saving connection enables explicit sentence-only translation", async ({ page }) => {
   await setup(page); await openReader(page); await selectWord(page);
   await expect(popup(page)).toHaveCount(0); expect(await calls(page)).toEqual([]);
@@ -136,10 +147,12 @@ test("errors can be retried; fullscreen and disabling keep translation local unt
   await popup(page).getByRole("button", { name: "重试翻译", exact: true }).click();
   await expect(popup(page).getByRole("status")).toHaveText("书");
   await page.keyboard.press("Escape");
+  const beforeFullscreen = await calls(page);
   await page.evaluate(() => Object.assign(window, { isTauri: false }));
   await page.getByRole("button", { name: "沉浸阅读", exact: true }).click();
-  await expect(page.locator(".reader-shell")).toHaveClass(/is-immersive/); await selectWord(page);
-  await expect(popup(page)).toBeVisible();
+  await expect(page.locator(".reader-shell")).toHaveClass(/is-immersive/);
+  await selectWordAfterReflow(page);
+  expect(await calls(page)).toEqual(beforeFullscreen);
   await page.keyboard.press("Escape"); await expect(page.locator(".reader-shell")).toHaveClass(/is-immersive/);
   await page.keyboard.press("Escape"); await expect(page.locator(".reader-shell")).not.toHaveClass(/is-immersive/);
   await page.evaluate(() => Object.assign(window, { isTauri: true }));
