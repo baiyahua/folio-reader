@@ -1,0 +1,88 @@
+name: Windows checks and portable release
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: pnpm
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Check source and version
+        run: node scripts/check-release.mjs
+      - name: Rust checks
+        run: |
+          cargo +stable fmt --all --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +stable test --workspace --locked
+      - name: Build frontend and test UI
+        run: |
+          pnpm build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm exec playwright install chrome
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm test:ui
+      - name: Build release executable
+        run: pnpm tauri build --no-bundle --ci -- --locked
+      - name: Package executable, source and licenses
+        run: ./scripts/package-release.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-portable-release
+          path: |
+            release/*.zip
+            release/SHA256SUMS.txt
+            release/RELEASE_NOTES.md
+          if-no-files-found: error
+
+  draft-release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-portable-release
+          path: release
+      - name: Create or update draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          assets=(release/*.zip release/SHA256SUMS.txt)
+          if existing=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft'); then
+            if [ "$existing" != true ]; then
+              echo 'Refusing to modify an already published release.' >&2
+              exit 1
+            fi
+            gh release upload "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Folio $tag" --notes-file release/RELEASE_NOTES.md
+          fi

@@ -1,0 +1,4 @@
+# These dependencies only print postinstall notices; runtime code is prebuilt.
+allowBuilds:
+  core-js: false
+  es5-ext: false
