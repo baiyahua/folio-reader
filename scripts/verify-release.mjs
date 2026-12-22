@@ -32,6 +32,7 @@ const config = JSON.parse(await readFile(path.join(root,'config/translation.json
 expect(config.enabled).toBe(false);
 const exported = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('export_library', {data: JSON.stringify({version:1,books:[]})}));
 expect(path.dirname(exported)).toBe(path.join(root,'exports'));
-await writeFile('artifacts/release-verification.json', JSON.stringify({version:'0.1.0', cleanFirstRun:true, embeddedFrontend:true, origin, nativeEpubRead:true, pagination:true, readingPositionRestored:true, configInPortableDirectory:true, exportInPortableDirectory:true, paidRequests:false},null,2));
+const {version} = JSON.parse(await readFile('package.json','utf8'));
+await writeFile('artifacts/release-verification.json', JSON.stringify({version, cleanFirstRun:true, embeddedFrontend:true, origin, nativeEpubRead:true, pagination:true, readingPositionRestored:true, configInPortableDirectory:true, exportInPortableDirectory:true, paidRequests:false},null,2));
 console.log('Extracted release verified: embedded frontend, native EPUB, paging, saved position, portable config and exports.');
 await browser.close();

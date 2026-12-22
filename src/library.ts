@@ -53,7 +53,6 @@ function isBook(value: unknown): value is Book {
     typeof b.subtitle === "string" &&
     ["reading", "unread", "finished"].includes(String(b.status)) &&
     typeof b.progress === "number" &&
-    typeof b.favorite === "boolean" &&
     typeof b.demo === "boolean" &&
     typeof b.lastOpened === "number" &&
     typeof b.importedAt === "number"

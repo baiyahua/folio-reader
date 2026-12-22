@@ -36,7 +36,7 @@ await expect(editor.getByLabel("API Key", { exact: true })).toHaveValue("");
 await page.screenshot({ path: "artifacts/ui/folio-native-translation-add.png" });
 await page.keyboard.press("Escape");
 await expect(preferences).toBeVisible();
-await preferences.getByRole("button", { name: "墨黑", exact: true }).click();
+await preferences.getByRole("button", { name: "柔和深色", exact: true }).click();
 await page.screenshot({ path: "artifacts/ui/folio-native-translation-profiles-dark.png" });
 await page.keyboard.press("Escape");
 await page.getByRole("button", { name: "阅读 Folio Test Book", exact: true }).click();

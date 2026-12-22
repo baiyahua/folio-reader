@@ -21,17 +21,17 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #252825;
-  --sidebar: #1e211f;
-  --surface: #2c302d;
-  --text: #e3e5de;
-  --muted: #949c8f;
-  --secondary: #abb3a5;
-  --line: #383e35;
-  --hover: #343b31;
+  --bg: #2c2d2b;
+  --sidebar: #252624;
+  --surface: #333432;
+  --text: #cfcec6;
+  --muted: #a0a198;
+  --secondary: #b2b2a9;
+  --line: #40413d;
+  --hover: #353833;
   --accent: #adbd9e;
-  --active: #394332;
-  --active-text: #d3dfc8;
+  --active: #3b4338;
+  --active-text: #ced7c3;
   --button: #c7d3bc;
 }
 
@@ -376,11 +376,9 @@ select:focus-visible {
   text-align: initial;
   transition: transform 0.2s;
 }
-.cover-button:hover {
+.cover-wrap:hover .cover-button {
   transform: translateY(-4px);
 }
-.cover-progress { position: absolute; bottom: 0; left: 0; right: 0; height: 5px; background: #30332f55; pointer-events: none; }
-.cover-progress > span { display: block; height: 100%; background: var(--accent); }
 .book-cover {
   aspect-ratio: 2/3;
   width: 100%;
@@ -640,32 +638,43 @@ select:focus-visible {
   bottom: 14%;
   opacity: 0.9;
 }
-.favorite-button {
+.cover-delete {
   position: absolute;
-  right: 7px;
-  top: 7px;
-  background: #fffdf5e8;
-  color: #58604d;
+  right: 9px;
+  bottom: 14px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
   border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 26px;
-  width: 26px;
+  background: #faf8ef;
+  color: #44483f;
+  box-shadow: 0 1px 5px #0003;
   opacity: 0;
-  transition: opacity 0.15s;
-  box-shadow: 0 1px 5px #0001;
+  pointer-events: none;
+  transition: opacity .15s;
 }
-.favorite-button.is-favorite {
+.cover-wrap:hover .cover-delete,
+.cover-delete:focus-visible {
   opacity: 1;
+  pointer-events: auto;
 }
-.favorite-button.is-favorite svg {
-  fill: #738264;
-  stroke: #738264;
+.cover-delete:is(:hover, :focus-visible) {
+  color: #ac4132;
 }
-.book-card:hover .favorite-button,
-.favorite-button:focus-visible {
-  opacity: 1;
+.cover-delete:is(:hover, :focus-visible)::after {
+  content: "从书库删除";
+  position: absolute;
+  right: 0;
+  bottom: 34px;
+  white-space: nowrap;
+  color: #faf8ef;
+  background: #343531;
+  padding: 6px 10px;
+  font-size: 12px;
+  border-radius: 4px;
+  pointer-events: none;
 }
 .finished-badge {
   position: absolute;
@@ -713,25 +722,21 @@ select:focus-visible {
 }
 .book-meta {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 5px;
   min-height: 14px;
   font-size: 9px;
   color: var(--muted);
 }
-.book-meta-actions {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
 .book-info-button {
   height: 22px;
   width: 22px;
   padding: 3px;
-  opacity: 0.6;
+  margin: -4px auto -4px 4px;
+  opacity: 0;
 }
-.book-info-button:hover,
+.book-meta:hover .book-info-button,
 .book-info-button:focus-visible {
   opacity: 1;
 }
@@ -799,52 +804,9 @@ select:focus-visible {
   overflow-y: auto;
   border-right: 1px solid var(--line);
   background: var(--sidebar);
-  padding: 25px 16px;
-}
-.reader-contents-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 9px 19px;
-  gap: 8px;
-}
-.reader-contents-heading h2 {
-  font-size: 13px;
-  font-weight: 500;
-  margin: 0;
-}
-.reader-contents-heading > span {
-  font-size: 10px;
-  color: var(--muted);
-}
-.reader-contents > button {
-  display: flex;
-  width: 100%;
-  text-align: left;
-  align-items: baseline;
-  gap: 12px;
-  padding: 12px 9px;
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--secondary);
-  border-radius: 4px;
-  overflow-wrap: anywhere;
-}
-.reader-contents > button > span:first-child {
-  font-size: 9px;
-  color: var(--muted);
-}
-.reader-contents > button > span:last-child {
-  min-width: 0;
-}
-.reader-contents > button small {
-  display: block;
-  font-size: 9px;
-  color: var(--muted);
-}
-.reader-contents > button.selected {
-  background: var(--active);
-  color: var(--active-text);
+  padding: 0 16px 24px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
 }
 .reader-contents-empty {
   color: var(--muted);
@@ -1135,7 +1097,8 @@ select:focus-visible {
 .reading-status {
   color: var(--accent);
   display: flex;
-  align-items: center;
+  align-items: baseline;
+  line-height: 1;
   gap: 4px;
   font-size: 11px;
 }
@@ -1393,7 +1356,7 @@ select:focus-visible {
   background: #f9faf6;
 }
 .preview-dark {
-  background: #2b302b;
+  background: #2c2d2b;
 }
 .theme-preview i {
   height: 46px;
@@ -1475,6 +1438,12 @@ select:focus-visible {
 }
 .toast-error > svg {
   color: #b16b53;
+}
+.toast-error > span {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  max-height: 35vh;
+  overflow-y: auto;
 }
 .toast .icon-button {
   width: 24px;
@@ -1726,12 +1695,6 @@ select:focus-visible {
   .settings-modal {
     padding-left: 20px;
     padding-right: 20px;
-  }
-  .favorite-button {
-    width: 23px;
-    height: 23px;
-    right: 5px;
-    top: 5px;
   }
   .finished-badge {
     font-size: 7px;

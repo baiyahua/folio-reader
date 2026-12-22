@@ -70,16 +70,10 @@ await page.screenshot({
 });
 // Isolated browser-only sample, matching the long-title case in the review.
 await page.setViewportSize({ width: 1120, height: 780 });
-await page
-  .getByRole("button", {
-    name: "取消收藏 The Undercover Economist",
-    exact: true,
-  })
-  .click();
 await page.evaluate(() => {
   const sample = JSON.parse(
     localStorage.getItem("folio.library.v1") ?? "[]",
-  ).find((book) => book.id === "sample-economist");
+  ).find((book) => book.id === "test-economist");
   sample.title =
     "The Undercover Economist: Exposing Why the Rich Are Rich, the Poor Are Poor";
   sample.status = "unread";

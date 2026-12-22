@@ -39,25 +39,26 @@ export function sanitizeChapter(html: string): string {
 export function readingStyles(theme: string, fontSize = 20): string {
   const dark = theme === "dark";
   return `
-    html { color-scheme: ${dark ? "dark" : "light"}; background: ${dark ? "#252825" : "#fafaf8"} !important; }
+    html { color-scheme: ${dark ? "dark" : "light"}; background: ${dark ? "#2c2d2b" : "#fafaf8"} !important; }
     html { overflow: hidden !important; }
     /* Columns extend beyond the body's first spread. Clip at the outer viewport,
        otherwise overflow-y:hidden makes overflow-x:auto and paints a scrollbar. */
     body { overflow: visible !important; }
-    body { box-sizing: border-box; padding-top: 22px !important; padding-bottom: 22px !important; font-family: Georgia, 'Times New Roman', 'Microsoft YaHei', serif; font-size: ${fontSize}px !important; line-height: 1.85 !important; color: ${dark ? "#dce1d5" : "#353c30"} !important; background: transparent !important; overflow-wrap: break-word; }
+    body { box-sizing: border-box; padding-top: 22px !important; padding-bottom: 22px !important; font-size: ${fontSize}px !important; line-height: 1.85 !important; color: ${dark ? "#c5c3ba" : "#353c30"} !important; background: transparent !important; overflow-wrap: break-word; }
+    body, body :is(p, div, section, article, li, blockquote, h1, h2, h3, h4, h5, h6, td, th) { font-family: Cambria, Georgia, 'Times New Roman', 'Microsoft YaHei', serif !important; }
     body * { box-sizing: border-box; color: inherit !important; background-color: transparent !important; }
     p { line-height: 1.85 !important; margin-top: .9em; margin-bottom: .9em; orphans: 2; widows: 2; }
     h1, h2, h3, h4 { line-height: 1.4 !important; margin-top: 1.5em; margin-bottom: .8em; }
     body > h1:first-child, body > section > h1:first-child { margin-top: .3em; }
     h1 { font-size: 1.8em !important; font-weight: 500; }
     h2 { font-size: 1.45em !important; }
-    a, a * { color: ${dark ? "#bdceac" : "#536b42"} !important; text-decoration: underline; text-underline-offset: 3px; }
+    a, a * { color: ${dark ? "#b3c1a6" : "#536b42"} !important; text-decoration: underline; text-underline-offset: 3px; }
     img, svg { max-width: 100% !important; max-height: 70vh; height: auto; object-fit: contain; break-inside: avoid; }
     img { display: block; margin: 1.5em auto; }
     table { max-width: 100%; border-collapse: collapse; }
     td, th { padding: .4em; border: 1px solid ${dark ? "#4d5847" : "#dce3d5"}; }
     pre { white-space: pre-wrap; overflow-wrap: anywhere; }
     blockquote { margin: 1.5em 0; padding-left: 1.2em; border-left: 2px solid ${dark ? "#64745a" : "#bcc9b1"}; }
-    :focus-visible { outline: 2px solid ${dark ? "#bdceac" : "#536b42"}; outline-offset: 3px; }
+    :focus-visible { outline: 2px solid ${dark ? "#b3c1a6" : "#536b42"}; outline-offset: 3px; }
   `;
 }

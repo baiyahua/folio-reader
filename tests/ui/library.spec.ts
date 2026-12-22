@@ -75,24 +75,74 @@ test("status tabs select the correct books", async ({ page }) => {
   await expect(page.locator(".book-card")).toHaveCount(12);
 });
 
-test("cover favorites persist across reload without a sidebar category", async ({
-  page,
-}) => {
+test("cover deletion persists and the reading percentage aligns with EPUB", async ({ page }) => {
+  await page.setViewportSize({ width: 1120, height: 780 });
   await page.goto("/");
-  await page
-    .getByRole("button", {
-      name: "取消收藏 The Psychology of Money",
-      exact: true,
-    })
-    .click();
+  await page.getByRole("button", { name: "切换深色主题" }).click();
+  await page.getByRole("button", { name: "最近阅读", exact: true }).click();
+  const card = page.locator(".book-card").filter({ hasText: "The Undercover Economist" });
+  const remove = card.getByRole("button", { name: "从书库删除 The Undercover Economist" });
+  await expect(page.getByRole("button", { name: /收藏/ })).toHaveCount(0);
+  await expect(card.locator(".format-label")).toHaveText("EPUB");
+  await expect(card.locator(".reading-status")).toHaveText("在读 24%");
+  await expect(remove).toHaveCSS("opacity", "0");
+  const cover = card.locator(".cover-wrap");
+  await cover.hover();
+  await expect(remove).toHaveCSS("opacity", "1");
+  const format = (await card.locator(".format-label").boundingBox())!;
+  const status = (await card.locator(".reading-status").boundingBox())!;
+  const bounds = (await cover.boundingBox())!;
+  expect(status.x + status.width).toBeCloseTo(bounds.x + bounds.width, 0);
+  expect(status.y + status.height).toBeCloseTo(format.y + format.height, 0);
+  await card.screenshot({ path: "artifacts/ui/folio-cover-delete.png" });
+  const before = await page.evaluate(() => localStorage.getItem("folio.library.v1"));
+  let prompt = "";
+  page.once("dialog", async dialog => {
+    prompt = dialog.message();
+    await dialog.dismiss();
+  });
+  await remove.click();
+  expect(prompt).toContain("The Undercover Economist");
+  expect(prompt).toContain("EPUB 原文件会保留");
+  await expect(card).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("folio.library.v1"))).toBe(before);
+  page.once("dialog", dialog => dialog.accept());
+  await remove.click();
+  await expect(page.locator(".reader-shell")).toHaveCount(0);
+  await expect(card).toHaveCount(0);
   await page.reload();
-  await expect(
-    page.getByRole("button", {
-      name: "收藏 The Psychology of Money",
-      exact: true,
-    }),
-  ).toHaveAttribute("aria-pressed", "false");
-  await expect(page.locator(".main-nav button")).toHaveCount(2);
+  await expect(page.locator(".book-card")).toHaveCount(11);
+  await expect(card).toHaveCount(0);
+});
+
+test("native deletion requires the explicit confirm response", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    const replies = ["取消", "确认删除"];
+    let failedOnce = false;
+    Object.assign(window, {
+      isTauri: true,
+      __TAURI_INTERNALS__: {
+        async invoke(command: string) {
+          if (command !== "plugin:dialog|message") throw new Error(command);
+          if (!failedOnce) {
+            failedOnce = true;
+            throw new Error("Dialog unavailable");
+          }
+          return replies.shift();
+        },
+      },
+    });
+  });
+  const card = page.locator(".book-card").filter({ hasText: "Walden" });
+  const remove = card.locator(".cover-delete");
+  await card.locator(".cover-wrap").hover();
+  await remove.click();
+  await expect(page.getByText("无法打开确认窗口，书籍未删除。")).toBeVisible();
+  await remove.click();
+  await expect(card).toBeVisible();
+  await remove.click();
+  await expect(card).toHaveCount(0);
 });
 
 test("library only shows all and reading tabs and always uses the grid", async ({
@@ -170,9 +220,9 @@ test("cover and title open the reader, while information remains a separate acti
       exact: true,
     }),
   ).toBeVisible();
-  await reader.getByRole("button", { name: "阅读顺序", exact: true }).click();
+  await reader.getByRole("button", { name: "目录", exact: true }).click();
   await expect(
-    reader.getByRole("complementary", { name: "阅读顺序列表" }),
+    reader.getByRole("complementary", { name: "章节目录" }),
   ).toBeVisible();
   await expect(reader.locator(".reader-book-heading")).toHaveCount(0);
   await reader.getByRole("button", { name: "返回书库", exact: true }).click();
@@ -187,14 +237,20 @@ test("cover and title open the reader, while information remains a separate acti
   await expect(reader).toHaveCount(0);
 });
 
-test("deleting a book removes its record immediately and persists after reload", async ({
+test("details stay open on cancellation and confirmed deletion persists after reload", async ({
   page,
 }) => {
   await page.goto("/");
   await page
     .getByRole("button", { name: "书籍信息 Walden", exact: true })
     .click();
-  await page.getByRole("button", { name: "删除书籍", exact: true }).click();
+  const remove = page.getByRole("button", { name: "删除书籍", exact: true });
+  page.once("dialog", dialog => dialog.dismiss());
+  await remove.click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.locator(".book-card")).toHaveCount(12);
+  page.once("dialog", dialog => dialog.accept());
+  await remove.click();
   await expect(page.locator(".book-card")).toHaveCount(11);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(
@@ -256,7 +312,7 @@ test("theme persists and headings retain readable dark-mode colors", async ({
   await page.getByRole("button", { name: "切换深色主题", exact: true }).click();
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.locator(".brand")).toHaveCSS("color", "rgb(227, 229, 222)");
+  await expect(page.locator(".brand")).toHaveCSS("color", "rgb(207, 206, 198)");
   await page.getByRole("button", { name: "偏好设置", exact: false }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.getByRole("button", { name: "纸白", exact: true }).click();
@@ -392,7 +448,35 @@ test("failed desktop import keeps the sample library", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "导入书籍", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("无法解析 EPUB");
+  await expect(page.getByRole("alert")).toContainText("bad.epub");
   await expect(page.locator(".book-card")).toHaveCount(12);
+});
+
+test("batch import lists broken books and only persists readable ones", async ({page}) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      isTauri: true,
+      __TAURI_INTERNALS__: {
+        invoke: async (command: string, args: { path: string }) => {
+          if (command === "plugin:dialog|open")
+            return ["C:\\Books\\broken.epub", "C:\\Books\\empty.epub", "C:\\Books\\valid.epub"];
+          if (command !== "read_book_metadata") throw new Error(command);
+          if (args.path.endsWith("broken.epub")) throw "EPUB 第 2 个阅读条目引用的正文文件缺失。";
+          if (args.path.endsWith("empty.epub")) return { reading_order: [] };
+          return { title: "Readable", authors: [], language: "en", spine_items: 1,
+            reading_order: [{index:0, id:"intro", path:"intro.xhtml", linear:true}] };
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", {name:"导入书籍"}).click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("已导入 1 本，2 本导入失败");
+  await expect(alert).toContainText("broken.epub：EPUB 第 2 个阅读条目引用的正文文件缺失");
+  await expect(alert).toContainText("empty.epub：没有可打开的正文");
+  await page.reload();
+  await expect(page.locator(".book-title")).toHaveText(["Readable"]);
 });
 
 test("empty and corrupt storage do not silently repopulate or overwrite the library", async ({

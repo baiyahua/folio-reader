@@ -245,7 +245,7 @@ test("API key link opens the provider page without submitting the form or sendin
   await expect(editor.getByRole("button", { name: "保存配置", exact: true })).toBeEnabled();
   expect(await page.evaluate(() => (window as any).__translationConfigCalls.length)).toBe(0);
   await page.keyboard.press("Escape");
-  await page.getByRole("dialog", { name: "偏好设置", exact: true }).getByRole("button", { name: "墨黑", exact: true }).click();
+  await page.getByRole("dialog", { name: "偏好设置", exact: true }).getByRole("button", { name: "柔和深色", exact: true }).click();
   await page.getByRole("button", { name: "添加配置", exact: true }).click();
   await page.screenshot({ path: "artifacts/ui/folio-api-key-link.png" });
 });

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { Book as EpubBook, Contents, Location, Rendition } from "epubjs";
 import type Section from "epubjs/types/section";
@@ -7,6 +7,8 @@ import type { Book, ReadingCheckpoint } from "../types";
 import { pagePosition, validPosition } from "../reader-progress";
 import { readingStyles, sanitizeChapter } from "../reader-content";
 import { measurePages, paginationOptions, settleContents } from "../reader-pagination";
+import ReaderContents from "./ReaderContents.vue";
+import { chapterElement, currentChapter, flattenChapters, loadChapters, type Chapter } from "../reader-toc";
 import Icon from "./Icon.vue";
 import TranslationPopover from "./TranslationPopover.vue";
 import { sentenceForRange, translation, translationReady, type TranslationInput } from "../translation";
@@ -20,6 +22,34 @@ const emit = defineEmits<{
   preferences: [];
 }>();
 const contentsOpen = ref(false);
+const chapters = shallowRef<Chapter[]>([]);
+const rows = computed(() => flattenChapters(chapters.value));
+const current = shallowRef<Chapter>();
+const tocPending = ref(false);
+let preferred: Chapter | undefined;
+
+function visibleContents(index: number) {
+  const frames = rendition?.getContents() as unknown as Contents[] | undefined;
+  return frames?.find(frame => frame.sectionIndex === index);
+}
+
+function chapterProblem(doc: Document): string {
+  if (doc.querySelector("parsererror")) return "章节解析失败，请检查 EPUB 文件是否损坏。";
+  if (!doc.body?.innerText.replace(/[\s\u200b\u00ad]/g, "") &&
+      !doc.body?.querySelector("img[src], svg, math")) {
+    return "章节没有可显示的正文，请检查 EPUB 文件或重新下载。";
+  }
+  return "";
+}
+
+function syncChapter() {
+  const contents = visibleContents(location.value?.start.index ?? -1);
+  if (contents && viewer.value) {
+    current.value = currentChapter(rows.value, contents, viewer.value, preferred);
+    if (current.value !== preferred) preferred = undefined;
+  }
+}
+watch(contentsOpen, open => { if (open) syncChapter(); });
 const settingsOpen = ref(false);
 const settingsButton = ref<HTMLButtonElement>();
 const fontSize = ref(loadFontSize());
@@ -280,6 +310,9 @@ async function withTimeout<T>(
 function disposeBook() {
   countGeneration++;
   clearTimeout(countTimer);
+  chapters.value = [];
+  current.value = preferred = undefined;
+  tocPending.value = false;
   const previousBook = epub;
   // A cancelled measurement may still be decoding an archive image. Release
   // shared resources only after that renderer has finished and detached.
@@ -311,19 +344,40 @@ function showLinkNotice() {
   }, 5000);
 }
 
-async function displayTarget(target: number | string) {
+async function displayTarget(target: number | string, chapter?: Chapter) {
   if (!rendition || loading.value) return;
   closeTranslation();
   const run = generation;
   loading.value = true;
   loadError.value = "";
   try {
-    const display =
-      typeof target === "number"
-        ? rendition.display(target)
-        : rendition.display(target);
-    await withTimeout(display, "正文加载超时，请重试或选择其他阅读条目。");
-    if (run === generation && !disposed) rendered.value = true;
+    const view = rendition;
+    const display = (value: number | string) => withTimeout(
+      typeof value === "number" ? view.display(value) : view.display(value),
+      "正文加载超时，请重试或选择其他章节。");
+    if (!chapter || chapter.index !== location.value?.start.index ||
+        (!chapter.fragment && chapter.heading === undefined)) await display(target);
+    if (run !== generation || disposed) return;
+    if (chapter && chapter.index !== undefined && (chapter.fragment || chapter.heading !== undefined)) {
+      // Wait for the new iframe and CSS columns before resolving the target.
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      if (run !== generation || disposed) return;
+      const frame = visibleContents(chapter.index);
+      const element = frame && chapterElement(frame.document, chapter);
+      if (frame && element) {
+        await display(frame.cfiFromNode(element));
+      } else {
+        clearTimeout(noticeTimer);
+        linkNotice.value = "未找到章节标记，已打开本节开头。";
+        noticeTimer = setTimeout(() => { linkNotice.value = ""; }, 4000);
+        await display(chapter.index);
+      }
+    }
+    if (run === generation && !disposed) {
+      rendered.value = true;
+      preferred = chapter;
+      syncChapter();
+    }
   } catch (error) {
     if (run === generation && !disposed)
       loadError.value = `无法显示正文：${String(error)}`;
@@ -434,6 +488,17 @@ async function loadBook() {
     );
     await withTimeout(instance.opened, "准备电子书资源超时，请检查文件。");
     if (disposed || run !== generation) return;
+    tocPending.value = true;
+    const cancelled = () => disposed || run !== generation || epub !== instance;
+    void loadChapters(instance, cancelled).then(items => {
+      if (cancelled()) return;
+      chapters.value = items;
+      syncChapter();
+    }).catch(() => {
+      if (!cancelled()) chapters.value = [];
+    }).finally(() => {
+      if (!cancelled()) tocPending.value = false;
+    });
     instance.spine.hooks.serialize.register(
       (_output: string, section: Section) => {
         // Previous serialize hooks have already replaced archive resources.
@@ -447,6 +512,11 @@ async function loadBook() {
     });
     rendition = view;
     view.hooks.content.register(attachContents);
+    view.on("rendered", (section: Section) => {
+      if (disposed || run !== generation || !rendered.value) return;
+      const frame = visibleContents(section.index);
+      if (frame) loadError.value = chapterProblem(frame.document);
+    });
     view.on("relocated", (location: Location) => {
       if (!disposed && run === generation) {
         selectedIndex.value = location.start.index;
@@ -472,6 +542,10 @@ async function loadBook() {
       linkNotice.value = "上次阅读位置已失效，已打开对应章节的开头。";
     }
     if (!disposed && run === generation) {
+      const frame = visibleContents(first);
+      if (!frame) throw new Error("未能加载正文，请检查 EPUB 文件。");
+      const problem = chapterProblem(frame.document);
+      if (problem) throw new Error(problem);
       rendered.value = true;
       emit("opened");
       publishCheckpoint();
@@ -487,15 +561,15 @@ async function loadBook() {
   }
 }
 
-function selectSection(index: number) {
-  if (loading.value) return;
-  selectedIndex.value = index;
-  void displayTarget(index);
+function selectChapter(item: Chapter) {
+  if (loading.value || turning.value || item.index === undefined) return;
   if (window.innerWidth <= 760) contentsOpen.value = false;
+  void displayTarget(item.index, item);
 }
 
 function updateLocation(value: Location) {
   location.value = value;
+  if (contentsOpen.value) syncChapter();
   publishCheckpoint();
 }
 
@@ -597,8 +671,8 @@ onUnmounted(() => {
         </button>
         <button
           class="icon-button"
-          aria-label="阅读顺序"
-          title="阅读顺序"
+          aria-label="目录"
+          title="目录"
           :aria-expanded="contentsOpen"
           :class="{ 'reader-control-active': contentsOpen }"
           @click="contentsOpen = !contentsOpen"
@@ -628,38 +702,9 @@ onUnmounted(() => {
     </section>
 
     <div class="reader-body">
-      <aside
-        v-if="contentsOpen && !immersive"
-        class="reader-contents"
-        aria-label="阅读顺序列表"
-      >
-        <div class="reader-contents-heading">
-          <h2>阅读顺序</h2>
-          <span>{{ book.reading_order.length }}</span>
-        </div>
-        <template v-if="book.reading_order.length">
-          <button
-            v-for="item in book.reading_order"
-            :key="item.index"
-            :class="{ selected: selectedIndex === item.index }"
-            :aria-pressed="selectedIndex === item.index"
-            :disabled="loading"
-            @click="selectSection(item.index)"
-          >
-            <span>{{ String(item.index + 1).padStart(2, "0") }}</span><span
-              >{{ item.path.split(/[\\/]/).pop()
-              }}<small v-if="!item.linear">辅助内容</small></span
-            >
-          </button>
-        </template>
-        <p v-else class="reader-contents-empty">
-          {{
-            book.demo
-              ? "示例书籍没有正文文件。导入 EPUB 后，可在这里查看阅读顺序。"
-              : "这本书暂时没有可用的阅读顺序。"
-          }}
-        </p>
-      </aside>
+      <ReaderContents v-if="contentsOpen && !immersive" :rows="rows" :current="current"
+        :pending="tocPending || (loading && !rendered)" :busy="loading || turning"
+        @select="selectChapter" />
 
       <main
         class="reader-canvas"

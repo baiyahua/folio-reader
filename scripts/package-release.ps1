@@ -16,7 +16,7 @@ try {
     New-Item -ItemType Directory -Path $folioApp,$folioSource -Force | Out-Null
     Copy-Item -LiteralPath $folioBinary -Destination (Join-Path $folioApp 'Folio.exe')
     Copy-Item -LiteralPath 'LICENSE' -Destination $folioApp
-    Copy-Item -LiteralPath 'docs/release-notes.md' -Destination (Join-Path $folioApp 'README.txt')
+    Copy-Item -LiteralPath 'RELEASE_NOTES.md' -Destination (Join-Path $folioApp 'README.txt')
     & cargo metadata --locked --offline --filter-platform x86_64-pc-windows-msvc --format-version 1 | Set-Content -LiteralPath 'target/release-metadata.json' -Encoding utf8
     if ($LASTEXITCODE -ne 0) { throw 'Dependency metadata failed' }
     & node scripts/collect-release-licenses.mjs $folioApp
@@ -25,6 +25,7 @@ try {
     $folioSourceFiles = & git -c core.quotepath=false ls-files --cached --others --exclude-standard
     if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate repository source' }
     foreach ($folioFile in $folioSourceFiles) {
+        if (-not (Test-Path -LiteralPath $folioFile -PathType Leaf)) { continue }
         $folioDest = [IO.Path]::GetFullPath((Join-Path $folioSource $folioFile))
         if (-not $folioDest.StartsWith($folioSource + [IO.Path]::DirectorySeparatorChar)) { throw 'Invalid source path' }
         New-Item -ItemType Directory -Path (Split-Path -Parent $folioDest) -Force | Out-Null
@@ -57,7 +58,7 @@ try {
         $folioDigest + '  ' + [IO.Path]::GetFileName($folioZip)
     }
     $folioSums | Set-Content -LiteralPath (Join-Path $folioRelease 'SHA256SUMS.txt') -Encoding ascii
-    Copy-Item -LiteralPath 'docs/release-notes.md' -Destination (Join-Path $folioRelease 'RELEASE_NOTES.md') -Force
+    Copy-Item -LiteralPath 'RELEASE_NOTES.md' -Destination (Join-Path $folioRelease 'RELEASE_NOTES.md') -Force
     # Remove only the exact temporary tree created by this invocation, inside release.
     $folioResolvedStage = [IO.Path]::GetFullPath($folioStage)
     if (-not $folioResolvedStage.StartsWith($folioRelease + [IO.Path]::DirectorySeparatorChar + '.stage-')) { throw 'Invalid staging cleanup path' }

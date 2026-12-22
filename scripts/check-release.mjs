@@ -13,6 +13,8 @@ const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclud
 const forbidden = /(^|\/)(target|node_modules|dist|artifacts|release|data|data\.migrating)(\/|$)|(^|\/)translation\.json$|(^|\/)\.env(?:\.|$)/;
 const secret = /(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/;
 for (const file of files) {
+  if (file.endsWith('.private-key')) throw new Error('Private update signing key must never be packaged');
+  if (!await stat(file).catch(e => { if (e.code !== 'ENOENT') throw e; })) continue;
   if (forbidden.test(file)) throw new Error(`Private/generated file would be uploaded: ${file}`);
   if (/\.(?:png|ico|epub|woff2?)$/i.test(file)) continue;
   const content = await readFile(file, 'utf8');

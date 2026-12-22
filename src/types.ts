@@ -24,7 +24,6 @@ export interface Book extends Omit<BookMetadata, "cover"> {
   status: "reading" | "unread" | "finished";
   progress: number;
   readingPosition?: ReadingPosition;
-  favorite: boolean;
   demo: boolean;
   importedAt: number;
   lastOpened: number;

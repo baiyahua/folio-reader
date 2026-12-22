@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
+import { createRequire } from "node:module";
 
 const bytes = Array.from(
   readFileSync(path.resolve("tests/fixtures/folio-test.epub")),
@@ -8,7 +9,7 @@ const bytes = Array.from(
 const csp = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8")).app
   .security.csp;
 
-async function openFixture(page: Page, mode = "normal") {
+async function openFixture(page: Page, mode = "normal", publication = bytes) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.route("http://127.0.0.1:4173/", async (route) => {
     const response = await route.fetch();
@@ -73,7 +74,7 @@ async function openFixture(page: Page, mode = "normal") {
         },
       });
     },
-    { bytes, mode },
+    { bytes: publication, mode },
   );
   await page.goto("/");
   await page
@@ -155,8 +156,7 @@ test("reading position survives reopening, reload and typography changes with vi
   expect(saved.progress).toBeLessThan(100);
   const savedPage = await indicator.textContent();
   await page.getByRole("button", { name: "返回书库", exact: true }).click();
-  const progress = page.getByRole("progressbar", { name: "Folio Test Book 阅读进度", exact: true });
-  await expect(progress).toHaveAttribute("aria-valuenow", String(saved.progress));
+  await expect(page.getByRole("progressbar")).toHaveCount(0);
   await expect(page.locator(".reading-status strong")).toHaveText(`${saved.progress}%`);
   await page.screenshot({ path: "artifacts/ui/folio-library-reading-progress.png" });
   await page.getByRole("button", { name: "阅读 Folio Test Book", exact: true }).click();
@@ -185,8 +185,8 @@ test("reading position survives reopening, reload and typography changes with vi
 
 test("chapter jumps persist and only the final page completes the book", async ({ page }) => {
   await openFixture(page); await waitForPages(page);
-  await page.getByRole("button", { name: "阅读顺序", exact: true }).click();
-  await page.locator(".reader-contents > button").nth(1).click();
+  await page.getByRole("button", { name: "目录", exact: true }).click();
+  await page.getByRole("button", { name: "The next page", exact: true }).click();
   await expect.poll(async () => (await storedBook(page)).readingPosition?.index).toBe(1);
   await page.getByRole("button", { name: "返回书库", exact: true }).click();
   await page.getByRole("button", { name: "阅读 Folio Test Book", exact: true }).click();
@@ -296,8 +296,8 @@ test("page turns, reading-order selection, cross-section links and footnotes wor
   const last = await page.getByLabel("阅读页码", { exact: true }).textContent();
   const [range, total] = last!.split(" / ");
   expect(range!.split("–").at(-1)).toBe(total);
-  await page.getByRole("button", { name: "阅读顺序", exact: true }).click();
-  await page.locator(".reader-contents > button").first().click();
+  await page.getByRole("button", { name: "目录", exact: true }).click();
+  await page.locator(".reader-contents .chapter-title").first().click();
   await expect(
     content.getByRole("heading", { name: "A quiet beginning", exact: true }),
   ).toBeVisible();
@@ -355,11 +355,12 @@ test("reader settings resize actual text, recalculate pages and persist across r
   await openFixture(page);
   await waitForPages(page);
   const content = page.frameLocator(".reader-viewport iframe");
+  await expect(content.locator(".chapter-lead")).toHaveCSS("font-family", /^Cambria,/);
   await expect(content.locator("body")).toHaveCSS("font-size", "20px");
   const before = Number((await page.getByLabel("阅读页码", { exact: true }).textContent())!.split(" / ")[1]);
   const settingsButton = page.getByRole("button", { name: "阅读设置", exact: true });
   const settingsBox = await settingsButton.boundingBox();
-  const contentsBox = await page.getByRole("button", { name: "阅读顺序", exact: true }).boundingBox();
+  const contentsBox = await page.getByRole("button", { name: "目录", exact: true }).boundingBox();
   expect(settingsBox!.x).toBeGreaterThan(contentsBox!.x);
   await settingsButton.click();
   const panel = page.getByRole("region", { name: "阅读设置面板", exact: true });
@@ -388,8 +389,8 @@ test("reader settings resize actual text, recalculate pages and persist across r
   await page.getByRole("button", { name: "阅读 Folio Test Book", exact: true }).click();
   await expect(content.locator("body")).toHaveCSS("font-size", "21px");
   await waitForPages(page);
-  await page.getByRole("button", { name: "阅读顺序", exact: true }).click();
-  await page.locator(".reader-contents > button").nth(1).click();
+  await page.getByRole("button", { name: "目录", exact: true }).click();
+  await page.locator(".reader-contents .chapter-title").nth(1).click();
   await expect(content.getByRole("heading", { name: "The next page", exact: true })).toBeVisible();
   await expect(content.locator("body")).toHaveCSS("font-size", "21px");
 });
@@ -412,8 +413,10 @@ test("themes and resizing preserve real text; external links stay inside the rea
     .click();
   await expect(content.locator("body")).toHaveCSS(
     "color",
-    "rgb(220, 225, 213)",
+    "rgb(197, 195, 186)",
   );
+  await expect(content.locator("html")).toHaveCSS("background-color", "rgb(44, 45, 43)");
+  await expect(page.locator(".reader-shell")).toHaveCSS("background-color", "rgb(44, 45, 43)");
   await page.screenshot({ path: "artifacts/ui/folio-reading-dark.png" });
   await (await findLink(page, "An external reference")).click();
   await expect(
@@ -438,9 +441,21 @@ test("themes and resizing preserve real text; external links stay inside the rea
   await expect(page.locator(".book-card")).toHaveCount(1);
 });
 
+test("a blank chapter after sanitizing never counts as a successful open", async ({page}) => {
+  const require = createRequire(import.meta.url);
+  const zip = await createRequire(require.resolve("epubjs"))("jszip").loadAsync(new Uint8Array(bytes));
+  zip.file("OEBPS/chapter01.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Title</title></head><body><script>1</script></body></html>');
+  await openFixture(page, "normal", Array.from(await zip.generateAsync({type:"uint8array"})));
+  await expect(page.getByRole("alert")).toContainText("没有可显示的正文");
+  expect((await storedBook(page)).status).toBe("unread");
+  expect((await storedBook(page)).readingPosition).toBeUndefined();
+});
+
 test("a missing-file error can be retried successfully", async ({ page }) => {
   await openFixture(page, "retry");
   await expect(page.getByRole("alert")).toContainText("文件暂时不可用");
+  expect((await storedBook(page)).lastOpened).toBe(0);
+  expect((await storedBook(page)).status).toBe("unread");
   await page.getByRole("button", { name: "重新加载", exact: true }).click();
   await expect(
     page
@@ -465,4 +480,77 @@ test("closing during a file read does not mount stale chapter frames", async ({
   await expect(
     page.locator(".reader-host, .reader-viewport iframe"),
   ).toHaveCount(0);
+});
+
+// Use epub.js's own ZIP dependency to vary only the navigation and headings.
+async function tocFixture(nav: boolean, inline = false) {
+  const require = createRequire(import.meta.url);
+  const zip = await createRequire(require.resolve("epubjs"))("jszip").loadAsync(new Uint8Array(bytes));
+  const original = await zip.file("OEBPS/content.opf").async("string");
+  const manifest = nav ? '<item id="nav" href="Nav/toc.xhtml" properties="nav" media-type="application/xhtml+xml"/>' : "";
+  zip.file("OEBPS/content.opf", original.replace('version="2.0"', 'version="3.0"')
+    .replace(/<item id="ncx"[^>]+>/, manifest).replace(' toc="ncx"', ""));
+  zip.remove("OEBPS/toc.ncx");
+  if (nav) zip.file("OEBPS/Nav/toc.xhtml", `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+    <body><nav epub:type="toc"><ol>
+    <li><a href="../chapter01.xhtml">Opening</a><ol>
+      <li><a href="../chapter01.xhtml#part%202">A second idea</a></li>
+      <li><a href="../chapter01.xhtml#third">Another idea</a></li>
+    </ol></li>
+    <li><a href="../chapter02.xhtml#next-section">Closing</a></li>
+    <li><a href="https://external.invalid/">External link</a></li>
+    </ol></nav></body></html>`);
+  zip.file("OEBPS/chapter01.xhtml", `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Sample</title></head>
+    <body>${inline ? '<h1>Contents</h1><p><a href="#third">THREE</a></p><p><a href="#third">The third idea</a></p><a href="chapter02.xhtml">Closing</a>' : '<h1>Opening</h1>'}<p>A quiet beginning.</p>
+    <h2 style="break-before:column" ${nav ? 'id="part 2"' : ''}>Second heading</h2><p>A second thought.</p>
+    <h2 style="break-before:column" id="third">Third heading</h2><p>A third thought.</p></body></html>`);
+  return Array.from<number>(await zip.generateAsync({type:"uint8array"}));
+}
+
+for (const nav of [true, false]) {
+  test((nav ? "EPUB 3 navigation" : "fallback headings") + " jumps within one spine item and follows paging", async ({page}) => {
+    await openFixture(page, "normal", await tocFixture(nav));
+    await waitForPages(page);
+    const toggle = page.getByRole("button", {name:"目录",exact:true});
+    await toggle.click();
+    const rail = page.getByRole("complementary",{name:"章节目录"});
+    const second = rail.getByText(nav ? "A second idea" : "Second heading", {exact:true});
+    await expect(second).toBeVisible();
+    await expect(rail).not.toContainText("External link");
+    await expect(rail).not.toContainText(".xhtml");
+    await rail.getByRole("button",{name:"收起 Opening"}).click();
+    await expect(second).toHaveCount(0);
+    await rail.getByRole("button",{name:"展开 Opening"}).click();
+    await second.click();
+    await expect(page.getByLabel("阅读页码",{exact:true})).toHaveText(/^2 \/ /);
+    await expect(second).toHaveAttribute("aria-current","location");
+    await expect(page.frameLocator(".reader-viewport iframe").getByText("Second heading")).toBeInViewport();
+    await page.keyboard.press("ArrowRight");
+    await expect(rail.locator('[aria-current="location"]')).toHaveText(nav ? "Another idea" : "Third heading");
+    await toggle.click();
+    await waitForPages(page);
+    await page.getByRole("button",{name:"返回书库",exact:true}).click();
+    await page.getByRole("button",{name:"阅读 Folio Test Book",exact:true}).click();
+    await waitForPages(page);
+    await toggle.click();
+    await expect(rail.locator('[aria-current="location"]')).toHaveText(nav ? "Another idea" : "Third heading");
+    if (nav) {
+      await page.locator(".reader-toolbar").getByRole("button", {name:"切换深色主题"}).click();
+      await waitForPages(page);
+      mkdirSync("artifacts/ui", {recursive:true});
+      await page.screenshot({path:"artifacts/ui/reader-toc.png"});
+      await rail.getByText("Closing", {exact:true}).click();
+      await expect(page.frameLocator(".reader-viewport iframe").getByText("The next page", {exact:true})).toBeInViewport();
+      await expect(rail.locator('[aria-current="location"]')).toHaveText("Closing");
+    }
+  });
+}
+
+test("inline Contents merges number and title links to the same anchor", async ({page}) => {
+  await openFixture(page, "normal", await tocFixture(false, true));
+  await waitForPages(page);
+  await page.getByRole("button", {name:"目录", exact:true}).click();
+  await page.getByRole("button", {name:"THREE The third idea"}).click();
+  await expect(page.getByLabel("阅读页码",{exact:true})).toHaveText(/^3 \/ /);
+  await expect(page.frameLocator(".reader-viewport iframe").getByText("Third heading")).toBeInViewport();
 });

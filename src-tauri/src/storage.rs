@@ -23,7 +23,7 @@ fn invalid(message: &str) -> io::Error {
     io::Error::other(message)
 }
 
-fn plain(path: &Path) -> io::Result<()> {
+pub(crate) fn plain(path: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(path)?;
     #[cfg(windows)]
     {

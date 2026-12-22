@@ -1,9 +1,10 @@
-use epub::doc::EpubDoc;
+mod epub_validation;
 use serde::Serialize;
 use std::path::Path;
 use tauri_plugin_dialog::DialogExt;
 mod storage;
 mod translation;
+mod update;
 
 #[derive(Serialize)]
 struct AppInfo {
@@ -59,16 +60,8 @@ fn validate_book_title(title: String) -> Result<String, String> {
 fn parse_book_metadata(path: String) -> Result<BookMetadata, String> {
     let file_path = Path::new(&path);
 
-    let is_epub = file_path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("epub"));
-
-    if !is_epub {
-        return Err("请选择 .epub 文件".to_string());
-    }
-
-    let mut doc = EpubDoc::new(file_path).map_err(|error| format!("无法解析 EPUB：{}", error))?;
+    let bytes = read_file(file_path)?;
+    let mut doc = epub_validation::validate(&bytes)?;
 
     let title = doc
         .get_title()
@@ -141,7 +134,7 @@ async fn read_book_metadata(path: String) -> Result<BookMetadata, String> {
         .map_err(|error| format!("读取任务失败：{}", error))?
 }
 
-fn read_epub_bytes(path: &Path) -> Result<Vec<u8>, String> {
+fn read_file(path: &Path) -> Result<Vec<u8>, String> {
     if !path
         .extension()
         .and_then(|ext| ext.to_str())
@@ -172,6 +165,12 @@ fn read_epub_bytes(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+fn read_epub_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    let bytes = read_file(path)?;
+    epub_validation::validate(&bytes)?;
+    Ok(bytes)
+}
+
 #[tauri::command]
 async fn read_epub_file(path: String) -> Result<tauri::ipc::Response, String> {
     let bytes = tauri::async_runtime::spawn_blocking(move || read_epub_bytes(Path::new(&path)))
@@ -182,7 +181,11 @@ async fn read_epub_file(path: String) -> Result<tauri::ipc::Response, String> {
 }
 
 pub fn run() {
+    if update::worker() {
+        return;
+    }
     tauri::Builder::default()
+        .manage(update::Updater::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -197,6 +200,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_app_info,
+            update::install::startup,
+            update::check_update,
+            update::download_update,
+            update::cancel_update,
+            update::install_update,
             validate_book_title,
             read_book_metadata,
             read_epub_file,
@@ -217,6 +225,68 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{parse_book_metadata, read_epub_bytes};
+    use std::io::{Cursor, Write};
+
+    // Keep a valid OPF, cover and first chapter. Only the second resource changes.
+    fn replace_chapter(content: Option<&str>) -> Vec<u8> {
+        let source = include_bytes!("../../tests/fixtures/folio-test.epub");
+        let mut archive = zip::ZipArchive::new(Cursor::new(source)).unwrap();
+        let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).unwrap();
+            let name = entry.name().unwrap().into_owned();
+            let chapter = name == "OEBPS/chapter02.xhtml";
+            if chapter && content.is_none() {
+                continue;
+            }
+            out.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            if chapter {
+                out.write_all(content.unwrap().as_bytes()).unwrap();
+            } else {
+                std::io::copy(&mut entry, &mut out).unwrap();
+            }
+        }
+        out.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn damaged_chapters_fail_import_and_reopen() {
+        let path = std::env::temp_dir().join(format!("folio-broken-{}.epub", std::process::id()));
+        for content in [
+            None,
+            Some(""),
+            Some("<html><body><p>truncated"),
+            Some("<html><head><title>Title</title></head><body>  </body></html>"),
+            Some(
+                "<html><body><script>alert(1)</script><p hidden='hidden'>hidden</p></body></html>",
+            ),
+            Some("<html><body><img src='missing.png'/></body></html>"),
+        ] {
+            std::fs::File::create_new(&path)
+                .unwrap()
+                .write_all(&replace_chapter(content))
+                .unwrap();
+            let import = parse_book_metadata(path.to_string_lossy().into_owned());
+            let reopen = read_epub_bytes(&path);
+            std::fs::remove_file(&path).unwrap();
+            let reason = import.err().expect("damaged chapter must fail import");
+            assert!(reason.contains("第 2 个阅读条目"), "{reason}");
+            assert_eq!(reopen.unwrap_err(), reason);
+        }
+    }
+
+    #[test]
+    fn image_only_and_unicode_chapters_are_readable() {
+        for body in [
+            "<img src='cover.png'/>",
+            "<p>价格与价值 📚</p>",
+            "<svg xmlns='http://www.w3.org/2000/svg'><path d='M0 0h1'/></svg>",
+        ] {
+            let bytes = replace_chapter(Some(&format!("<html><body>{body}</body></html>")));
+            crate::epub_validation::validate(&bytes).unwrap();
+        }
+    }
 
     #[test]
     fn reads_fixture_metadata_cover_and_reading_order() {

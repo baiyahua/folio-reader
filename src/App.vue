@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { confirm as confirmDialog, open } from "@tauri-apps/plugin-dialog";
 import Icon from "./components/Icon.vue";
 import BookCover from "./components/BookCover.vue";
 import ReaderShell from "./components/ReaderShell.vue";
 import TranslationSettings from "./components/TranslationSettings.vue";
+import UpdateControl from "./components/UpdateControl.vue";
+import { version } from "../package.json";
 import { loadTranslationSettings } from "./translation";
 import { LIBRARY_KEY, loadLibrary, mainTitle } from "./library";
 import type { Book, BookMetadata, ReadingOrderItem, ReadingCheckpoint } from "./types";
@@ -144,7 +146,11 @@ function showBook(book: Book) {
 function openReader(book: Book) {
   readingBookId.value = book.id;
   sidebarOpen.value = false;
+}
+
+function markOpened(book: Book) {
   book.lastOpened = Date.now();
+  if (book.status === "unread") setStatus(book, "reading");
 }
 
 function setStatus(book: Book, status: Book["status"]) {
@@ -173,7 +179,28 @@ function saveCheckpoint(book: Book, checkpoint: ReadingCheckpoint) {
   }
 }
 
-function deleteBook(book: Book) {
+let confirmingDelete = false;
+
+async function deleteBook(book: Book) {
+  if (confirmingDelete) return;
+  confirmingDelete = true;
+  const message = `确定从书库删除《${book.title}》吗？\n\n阅读记录将一并删除，EPUB 原文件会保留。`;
+  try {
+    const confirmed = isTauri()
+      ? await confirmDialog(message, {
+          title: "删除书籍",
+          kind: "warning",
+          okLabel: "确认删除",
+          cancelLabel: "取消",
+        })
+      : await window.confirm(message);
+    if (!confirmed) return;
+  } catch {
+    notify("无法打开确认窗口，书籍未删除。", true);
+    return;
+  } finally {
+    confirmingDelete = false;
+  }
   books.value = books.value.filter((item) => item.id !== book.id);
   activeBookId.value = null;
   if (readingBookId.value === book.id) readingBookId.value = null;
@@ -228,7 +255,6 @@ function makeBook(metadata: BookMetadata, sourcePath: string): Book {
     category: "未分类",
     status: "unread",
     progress: 0,
-    favorite: false,
     demo: false,
     importedAt: Date.now(),
     lastOpened: 0,
@@ -237,38 +263,41 @@ function makeBook(metadata: BookMetadata, sourcePath: string): Book {
 
 async function importPaths(paths: string[]) {
   let count = 0;
-  let failures = 0;
+  const failures: string[] = [];
+  let duplicate = "";
   for (const path of paths) {
+    const name = path.split(/[\\/]/).pop() || "EPUB";
     if (!/\.epub$/i.test(path)) {
-      failures++;
-      notify("目前支持 EPUB，PDF 阅读将在后续加入。", true);
+      failures.push(`${name}：目前仅支持 EPUB。`);
       continue;
     }
     const existing = books.value.find(
       (b) => b.sourcePath?.toLocaleLowerCase() === path.toLocaleLowerCase(),
     );
     if (existing) {
-      notify(`《${existing.title}》已在书库中`);
+      duplicate = `《${existing.title}》已在书库中`;
       continue;
     }
     try {
       const metadata = await invoke<BookMetadata>("read_book_metadata", {
         path,
       });
+      if (!metadata.reading_order?.length) throw new Error("没有可打开的正文。");
       const book = makeBook(metadata, path);
       if (books.value.some((b) => b.demo))
         books.value = books.value.filter((b) => !b.demo);
       books.value.unshift(book);
       count++;
     } catch (error) {
-      failures++;
-      notify(`导入失败：${String(error)}`, true);
+      failures.push(`${name}：${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  if (count) {
-    navigate("all");
-    if (!failures) notify(`已导入 ${count} 本书，欢迎回到阅读。`);
-  }
+  if (count) navigate("all");
+  if (failures.length) {
+    const summary = paths.length === 1 ? "导入失败" : `已导入 ${count} 本，${failures.length} 本导入失败`;
+    notify([summary, ...failures].join("\n"), true);
+  } else if (count) notify(`已导入 ${count} 本书，欢迎回到阅读。`);
+  else if (duplicate) notify(duplicate);
 }
 
 async function importBooks() {
@@ -407,11 +436,12 @@ onUnmounted(() => {
         </button>
       </nav>
       <div class="sidebar-bottom">
+        <UpdateControl @notice="notify" />
         <button class="bottom-link" @click="settingsOpen = true">
           <Icon name="settings" :size="17" /><span>偏好设置</span>
         </button>
         <div class="sidebar-footer">
-          <span class="local-dot"></span>本地书库<span>v0.1.0</span>
+          <span class="local-dot"></span>本地书库<span>v{{ version }}</span>
         </div>
       </div>
     </aside>
@@ -507,20 +537,15 @@ onUnmounted(() => {
                 @click="openReader(book)"
               >
                 <BookCover :book="book" />
-                <span v-if="book.status !== 'unread'" class="cover-progress" role="progressbar"
-                  :aria-label="`${mainTitle(book.title)} 阅读进度`" :aria-valuenow="book.progress" aria-valuemin="0" aria-valuemax="100">
-                  <span :style="{ width: `${book.progress}%` }"></span>
-                </span></button
-              ><span v-if="book.status === 'finished'" class="finished-badge"
+              </button>
+              <span v-if="book.status === 'finished'" class="finished-badge"
                 ><Icon name="check" :size="11" />已读</span
               ><button
-                class="favorite-button"
-                :class="{ 'is-favorite': book.favorite }"
-                :aria-label="`${book.favorite ? '取消收藏' : '收藏'} ${book.title}`"
-                :aria-pressed="book.favorite"
-                @click="book.favorite = !book.favorite"
+                class="cover-delete"
+                :aria-label="`从书库删除 ${book.title}`"
+                @click="deleteBook(book)"
               >
-                <Icon name="heart" :size="15" />
+                <Icon name="trash" :size="16" />
               </button>
             </div>
             <div class="book-caption">
@@ -531,26 +556,22 @@ onUnmounted(() => {
                 {{ book.authors.join(" · ") || "未知作者" }}
               </p>
               <div class="book-meta">
-                <span class="format-label">{{
-                  book.demo ? "示例 · EPUB" : "EPUB"
-                }}</span>
-                <div class="book-meta-actions">
-                  <span v-if="book.status === 'reading'" class="reading-status"
-                    >在读 <strong>{{ book.progress }}%</strong></span
-                  ><span
-                    v-else-if="book.status === 'finished'"
-                    class="completed-status"
-                    >已读完 · 100%</span
-                  ><span v-else class="unread-status">未读</span
-                  ><button
-                    class="icon-button book-info-button"
-                    :aria-label="`书籍信息 ${book.title}`"
-                    title="书籍信息"
-                    @click="showBook(book)"
-                  >
-                    <Icon name="more" :size="15" />
-                  </button>
-                </div>
+                <span class="format-label">EPUB</span>
+                <button
+                  class="icon-button book-info-button"
+                  :aria-label="`书籍信息 ${book.title}`"
+                  title="书籍信息"
+                  @click="showBook(book)"
+                >
+                  <Icon name="more" :size="15" />
+                </button>
+                <span v-if="book.status === 'reading'" class="reading-status"
+                  >在读 <strong>{{ book.progress }}%</strong></span
+                ><span
+                  v-else-if="book.status === 'finished'"
+                  class="completed-status"
+                  >已读完 · 100%</span
+                ><span v-else class="unread-status">未读</span>
               </div>
             </div>
           </article>
@@ -622,9 +643,7 @@ onUnmounted(() => {
         @close="readingBookId = null"
         @preferences="settingsOpen = true"
         @checkpoint="saveCheckpoint(readingBook, $event)"
-        @opened="
-          readingBook.status === 'unread' && setStatus(readingBook, 'reading')
-        "
+        @opened="markOpened(readingBook)"
         @toggle-theme="theme = theme === 'light' ? 'dark' : 'light'"
       />
     </div>
@@ -666,14 +685,6 @@ onUnmounted(() => {
           </p>
           <div class="detail-actions">
             <button
-              class="button button-primary"
-              :aria-pressed="activeBook.favorite"
-              @click="activeBook.favorite = !activeBook.favorite"
-            >
-              <Icon name="heart" :size="16" />{{
-                activeBook.favorite ? "已收藏" : "加入收藏"
-              }}</button
-            ><button
               class="button button-secondary"
               @click="deleteBook(activeBook)"
             >
@@ -805,7 +816,7 @@ onUnmounted(() => {
           >
             <span class="theme-preview preview-dark"><i></i><i></i><i></i></span
             ><span
-              ><Icon name="moon" :size="16" />墨黑<Icon
+              ><Icon name="moon" :size="16" />柔和深色<Icon
                 v-if="theme === 'dark'"
                 name="check"
                 :size="15"

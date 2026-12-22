@@ -50,11 +50,20 @@ jobs:
         run: pnpm tauri build --no-bundle --ci -- --locked
       - name: Package executable, source and licenses
         run: ./scripts/package-release.ps1
+      - name: Sign portable update
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          FOLIO_UPDATE_PRIVATE_KEY: ${{ secrets.FOLIO_UPDATE_PRIVATE_KEY }}
+        run: node scripts/sign-update.mjs
+      - name: Verify signed ZIP with the desktop updater
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: cargo test --workspace --locked signed_portable_package -- --ignored
       - uses: actions/upload-artifact@v7
         with:
           name: windows-portable-release
           path: |
             release/*.zip
+            release/*.zip.sig
             release/SHA256SUMS.txt
             release/RELEASE_NOTES.md
           if-no-files-found: error
@@ -76,7 +85,7 @@ jobs:
         run: |
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
-          assets=(release/*.zip release/SHA256SUMS.txt)
+          assets=(release/*.zip release/*.zip.sig release/SHA256SUMS.txt)
           if existing=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft'); then
             if [ "$existing" != true ]; then
               echo 'Refusing to modify an already published release.' >&2
